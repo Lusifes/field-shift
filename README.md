@@ -3,6 +3,8 @@
 > Change gravity so autonomous blocks complete lines before the field fills.  
 > 改变全局引力，让自主方块在场域填满前组成完整直线。
 
+**[▶ 在线试玩 / Play now](https://lusifes.github.io/field-shift/)**
+
 一个给长期使用 Codex 和其他 Agent 的脑力工作者准备的短局抽象游戏。你不逐个指挥方块，只改变所有方块共享的环境，让秩序自己出现。单局无需阅读任务、代码或剧情。
 
 ## 一键开始
@@ -30,14 +32,14 @@
 发布地址通常为：
 
 ```text
-https://YOUR_NAME.github.io/field-shift/
+https://lusifes.github.io/field-shift/
 ```
 
 可在支持 iframe 的网页中嵌入：
 
 ```html
 <iframe
-  src="https://YOUR_NAME.github.io/field-shift/"
+  src="https://lusifes.github.io/field-shift/"
   title="Field Shift"
   width="100%"
   height="760"
