@@ -14,6 +14,7 @@
 - **Z** 撤销，最多保留 80 步。**H** 给星图提示。**R** 旋转每日与无尽的下一块。右上角可以打开音乐、切换中英文、减少动效。
 - **进度** 每步保存在当前浏览器。没有倒计时，关掉页面下次可以续玩。请尽量沿用同一浏览器和文件位置。移动文件、隐私模式或清理站点数据可能使进度不可用。三个模式各保存一局，更换关卡或难度会替换该模式的当前局。旧版存档键保留，成绩分开计算。
 - **声音** 默认静音，点击右上角扬声器开启。在设置里分别调节音乐和音效，默认音乐 66%、音效 58%。关闭配乐再打开会从原处续播。页面隐藏时暂停，重新打开后可能需要先操作一步。
+- **星夜电台** 点击右上角音符，或在设置中点曲名。可直接点歌、切到上一首或下一首、暂停和拖动进度条。默认随机循环，每轮四首各播一次，换轮时避免相邻重复。点歌会从选中的曲目开始新一轮。也可以选顺序循环或单曲循环。浏览器记住曲目、播放模式、待播队列和音量。
 
 ## 选一局
 
@@ -44,7 +45,16 @@
 
 从 [2048 的移动与存档](https://github.com/gabrielecirulli/2048/blob/master/js/game_manager.js) 借鉴单步反馈和续玩，从 [A Dark Room 的房间事件](https://github.com/doublespeakgames/adarkroom/blob/main/script/room.js) 借鉴短句叙事，从 [Mindustry 的音轨控制](https://github.com/Anuken/Mindustry/blob/master/core/src/mindustry/audio/SoundControl.java) 借鉴游戏状态与音乐联动。场景、角色、关卡、音乐均为本版制作，未引入上述项目的源码或素材。
 
-## 原声 · 留一盏星光
+## 星夜电台 · 四首原声
+
+| 曲目 | 风格 | 时长 |
+| --- | --- | --- |
+| 留一盏星光 | 星夜钢琴、弦乐与八音盒 | 1:54 |
+| 窗边第二杯 | 咖啡馆轻爵士，电钢琴、行走低音和鼓刷 | 1:44 |
+| 像素小行星 | 复古像素冒险，方波旋律与跳跃的低音 | 1:27 |
+| 深蓝回声 | 深海氛围电子，缓慢铺开的和声与声呐回响 | 1:53 |
+
+后三首的乐谱和合成器都在 `index.html` 的 `renderTrack` 中。浏览器用 Web Worker 在本地合成 32 kHz 双声道音频，手动切换时可能需要短暂等待。自动换曲会提前约 12 秒准备下一首。四首均可离线播放。
 
 《留一盏星光》（One Light Left）是一首约 1 分 54 秒的 D 大调 6/8 拍循环曲。立式钢琴弹出主题，大提琴和小提琴接入，钟琴采样与合成泛音组成八音盒音色。音乐已嵌入 HTML，离线可用，首次开启时才解码。移动与消除音效由 Web Audio 实时合成。
 
@@ -55,6 +65,7 @@
 - 基于 Lusifes/field-shift 的 9e7f6edb0111cc8a13d7bcfa7624d13e4771f89c。保留 MIT 许可。
 - index.html 包含游戏运行所需的代码与配乐。travel 计算重力、消除、碎片与动画帧。solve 搜索解。levels、stories 保存关卡和剧情。generate 生成编号谜题。panorama 与 render 负责绘制。playScore 与 fx 负责声音。
 - 运行 `node tests/audio.cjs` 验证音频解码、独立音量、静音、续播和旧存档迁移。无头 Edge 下模拟页面隐藏通知，设置环境变量 AUDIO_HEADED=1 可测试实际标签页切换。
+- 运行 `node tests/playlist.cjs` 检查四首播放、三种循环模式、快速切歌、历史回退、偏好保存和切歌时的棋局状态。
 - 在本目录执行 `node tests/check.cjs` 可检查所有最短解、40 组生成题、三个难度的每日局重放与无尽模拟。需要 Node.js 20 或更高，运行游戏本身不需要 Node.js。
 - 如已安装 Playwright 和 Microsoft Edge，可执行 `node tests/browser.cjs`。使用独立临时浏览器上下文，不写玩家存档。
 - 在线榜单服务独立部署。server/board.mjs 是 Worker 的 /v1 处理函数，server/schema.sql 是 D1 初始化结构。使用 `node tests/export-replay.cjs server/replay.mjs` 从 index.html 提取验分规则。变更玩法后需同步部署验分服务，GitHub Pages 仅发布静态文件。

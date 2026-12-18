@@ -151,6 +151,43 @@ textarea{width:100%;user-select:text;font:14px/1.4 Consolas,monospace}
 .volume output{font:600 15px Consolas,monospace;text-align:right;min-width:40px;color:var(--mint)}
 .mixer small{display:block;color:#cad7f6}
 @media(max-width:390px){.song,.volume{gap:6px}.mixer{padding:12px}.song strong{font-size:14px}}
+.actions [data-do=radio],.song [data-do=radio]{color:var(--mint)}
+.song [data-do=radio]{padding:4px 0;background:none;border:none;text-align:left;gap:5px}
+dialog:has(#radio){padding:20px}
+#radio .now{display:flex;gap:16px;align-items:center;padding:12px;background:linear-gradient(115deg,#31467788,#151f3e);border-radius:14px}
+#cover{width:80px;height:80px;image-rendering:pixelated;border-radius:9px}
+#nowTitle{display:block;color:var(--gold);font-size:20px}
+#nowStyle,#radio small{color:var(--muted);font-size:13px;font-weight:400}
+#radioStatus{color:var(--mint);font-size:12px;letter-spacing:1px}
+#radio .volume{margin:6px 0;font:14px Consolas,monospace}
+#radio .volume span{min-width:auto}
+#radio .volume input{width:0}
+#radio .transport,#radio .orders{display:flex;justify-content:center;align-items:center;gap:16px}
+.transport button{border-radius:50%;width:42px;height:42px;padding:0}
+.transport [data-do=playPause]{width:52px;height:52px;color:#0c2434;background:var(--mint);box-shadow:0 0 20px #73f4d025}
+.transport [data-do=playPause]:hover{background:#a9ffe6}
+.transport svg{fill:currentColor}
+#radio .orders{gap:4px;padding:4px;background:#0b1532a1;border-radius:12px;margin:14px 0 8px}
+.orders button{flex:1;background:transparent;border-color:transparent;padding:7px 0;font-size:14px;color:var(--muted)}
+.orders [aria-pressed=true]{background:#244858;color:var(--mint);border-color:#73f4d033}
+.songList button{width:100%;display:grid;grid-template-columns:24px 1fr auto auto;text-align:left;background:none;border:1px solid transparent;padding:10px 9px;gap:10px}
+.songList [aria-pressed=true]{color:var(--mint);background:#30477488;border-color:#82b6fa38}
+.songList span,.songList time{font:13px Consolas,monospace;color:var(--muted)}
+.songList time{margin-left:5px}
+#radio .level{margin:10px 0 0;padding-top:6px;border-top:1px solid var(--line)}
+#radio .level output{font-size:14px}
+@media(max-width:425px){
+ dialog:has(#radio){padding:14px}
+ .songList button{font-size:14px;padding:9px 5px;gap:5px;grid-template-columns:22px 1fr auto auto}
+ #radio small{font-size:12px}
+ #nowTitle{font-size:18px}
+ #cover{width:68px;height:68px}
+}
+@media(max-width:365px){
+ header{gap:5px}#logo{width:108px}.actions{gap:3px}
+ .songList button{grid-template-columns:1fr auto auto}.songList span{display:none}
+}
+@media(max-width:335px){#logo{width:93px}.actions button{width:31px}}
 </style>
 </head>
 <body>
@@ -273,6 +310,9 @@ const levels=[
 
 const $=id=>document.getElementById(id);
 const paths={
+ speaker:'M3 9h4l5-4v14l-5-4H3z M16 8q4 4 0 8M19 5q7 7 0 14',
+ play:'M7 4v16l13-8z',pause:'M6 5h3v14H6z M15 5h3v14h-3z',
+ prevSong:'M5 5v14M19 5v14L8 12z',nextSong:'M19 5v14M5 5v14l11-7z',
  story:'M2 5l6-2 8 3 6-2v15l-6 2-8-3-6 2zM8 3v15m8-12v15',
  daily:'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M7 3v4m10-4v4M3 10h18M8 15l3 3 5-5',
  flow:'M12 12C8 5 2 6 2 12s6 7 10 0 10-6 10 0-6 7-10 0Z',
@@ -515,7 +555,7 @@ const stories=[
 ];
 
 // 留一盏星光 / One Light Left · D major, 6/8. See music/score.py.
-let ac,musicBus,fxBus,scoreBuffer,loadingScore,player,playFrom=0,startedAt=0;
+let ac,musicBus,fxBus,scoreBuffer,player,playFrom=0,startedAt=0;
 const gainFor=value=>(value/100)**1.55;
 function setupMixer(context){
  ac=context;
@@ -542,38 +582,405 @@ async function decodeScore(){
  if(buffer.numberOfChannels!==2||Math.abs(buffer.duration-113.9922)>.15)throw Error('Invalid music data');
  return buffer
 }
+// The score renderer is self-contained so a Worker can render one song off the UI thread.
+// All voices, including the drums, are synthesized. Times in the scores are quarter notes.
+function renderTrack(id){
+ const sr=32000,tau=2*Math.PI,{sin,cos,exp,min,max,round}=Math;
+ const bpm=[0,92,132,68][id],bars=[0,40,48,32][id],q=60/bpm;
+ const size=round(sr*q*4*bars),L=new Float32Array(size),R=new Float32Array(size);
+ let seed=762311+id;
+ const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+ const memo=new Map();
+ function voice(kind,n){
+  const key=kind+n;
+  if(memo.has(key))return memo.get(key);
+  const dur={ep:3,reed:2.6,vibe:2.7,bass:1.75,brush:.35,hat:.23,rim:.18,kick:.43,
+   chip:.96,chip2:.96,tri:.85,blip:.21,snare:.17,tick:.08,
+   tide:9.6,glass:4.7,sonar:4,sub:4.2,swell:4.5}[kind];
+  const a=new Float32Array(round(dur*sr)),f=440*2**((n-69)/12),w=tau*f/sr;
+  let lp=0,lo=0,phase=rand()*tau;
+  for(let i=0;i<a.length;i++){
+   const t=i/sr,x=w*i,u=2*rand()-1;
+   let y=0;
+   switch(kind){
+    case 'ep': case 'reed':{
+     const bright=kind==='reed',v=x+.034*sin(31*t);
+     const tine=(bright?1.06:.68)*exp(-t*5.2)*sin(2.004*v)+.19*exp(-t*16)*sin(6*v);
+     y=(.87*sin(v+tine)+.21*sin(1.002*x)+.135*sin(2.008*x)*exp(-t*2)+
+        .10*sin(3.008*x)*exp(-t*4)+.065*u*exp(-t*190))*exp(-t*(bright?1.05:1.33))*(.94+.06*sin(24*t+phase));
+     break
+    }
+    case 'vibe':y=(sin(x)+.15*sin(3.995*x)*exp(-t*9)+.06*sin(6.89*x)*exp(-t*15))*exp(-1.6*t)*(.9+.1*sin(30*t));break;
+    case 'bass':{
+     const p=x+.18*(1-exp(-38*t));
+     lp+=.15*(u-lp);
+     y=(sin(p)+.52*sin(p*2.002)*exp(-2.8*t)+.21*sin(3.01*p)*exp(-4*t)+.15*sin(5*p)*exp(-9*t)+.22*lp*exp(-47*t))*exp(-2.1*t);break
+    }
+    case 'kick':y=(sin(tau*(54*t+1.6*(1-exp(-50*t))))+.06*u*exp(-150*t))*exp(-13*t);break;
+    case 'brush':case 'hat':case 'snare':case 'tick':case 'rim':{
+     lp+=.65*(u-lp);lo+=.1*(u-lo);
+     if(kind==='brush')y=(lp-lo)*sin(Math.PI*t/dur)**1.4;
+     if(kind==='rim')y=(.6*(lp-lo)+.44*sin(2670*t)+.36*sin(4720*t))*exp(-42*t);
+     if(kind==='hat'||kind==='tick')y=(u-lp)*exp(-(kind==='hat'?24:55)*t);
+     if(kind==='snare')y=(.66*(lp-lo)+.33*Math.sign(sin(1250*t))*exp(-30*t))*exp(-21*t);
+     break
+    }
+    case 'chip':case 'chip2':case 'blip':{
+     const v=x+max(0,min(1,(t-.12)*8))*.068*sin(34*t);
+     const pulse=kind==='chip'?.31:kind==='chip2'?.49:.22;
+     // Limited harmonics keep high-register pulse waves soft.
+     for(let k=1;k<=8&&k*f<9000;k++)y+=1.17*sin(k*Math.PI*pulse)/k*cos(k*v)*exp(-k*.093);
+     y*=kind==='blip'?exp(-20*t):(.58+.42*exp(-t*14));break
+    }
+    case 'tri':y=1.28*(Math.asin(sin(x))*.68+.21*sin(x*2)*exp(-t*9));break;
+    case 'tide':{
+     const p=.9*sin(t*1.76+phase);
+     y=.47*sin(.998*x+p)+.44*sin(1.002*x-p)+.39*sin(x+.33*sin(.81*t+phase))+.17*sin(2.0025*x+p);
+     y*=.82+.18*cos(t*1.35+phase);break
+    }
+    case 'glass':y=(sin(x+.68*exp(-6*t)*sin(2*x))+.31*sin(x*1.001)+.25*sin(2.005*x)*exp(-3*t)+.055*sin(5.017*x)*exp(-6*t))*exp(-1.27*t);break;
+    case 'sonar':y=(sin(x+.15*sin(t*9))+.16*sin(2.002*x))*exp(-t*1.04);break;
+    case 'sub':y=(sin(x)+.33*sin(2*x)+.09*sin(3*x))*(.92+.08*sin(t*2));break;
+    case 'swell':lp+=.018*(u-lp);lo+=.003*(u-lo);y=(lp-lo)*sin(Math.PI*t/dur)**2;break;
+    default:throw Error(kind)
+   }
+   a[i]=y
+  }
+  memo.set(key,a);return a
+ }
+ function play(kind,n,start,duration,v,pan=0){
+  const a=voice(kind,n),offset=(round(start*sr*q)%size+size)%size;
+  const slow=kind==='tide'||kind==='sub',chip=['chip','chip2','tri','blip'].includes(kind);
+  const attack=sr*(slow?(kind==='tide'?1.26:.19):kind==='sonar'?.12:kind==='glass'?.014:chip?.004:.0045);
+  const release=sr*(slow?(kind==='tide'?1.67:.64):chip?.022:['ep','reed','vibe'].includes(kind)?.19:.055);
+  const len=min(a.length,round(duration*sr*q+release));
+  const l=v*Math.sqrt(1-pan),r=v*Math.sqrt(1+pan);
+  let p=offset;
+  for(let i=0;i<len;i++){
+   const b=a[i]*min(1,i/attack)**1.3*min(1,(len-i)/release)**1.6;
+   L[p]+=l*b;R[p]+=r*b;if(++p===size)p=0
+  }
+ }
+ // Eighth-note shorthand. Lowercase starts at C4, uppercase at C5.
+ const key={c:60,d:62,e:64,f:65,g:67,a:69,b:71,C:72,D:74,E:76,F:77,G:79,A:81,B:83,
+  j:63,J:75,s:66,S:78,t:70,T:82,h:68,H:80,k:58,i:61,I:73,u:73,o:61,l:57,m:59,x:84};
+ function sing(kind,bar,pattern,gain,pan=0,swing=0,transpose=0){
+  if(pattern.length!==8)throw Error('Meter: '+pattern);
+  const pos=i=>bar*4+i/2+(i%2?swing:0);
+  for(let i=0;i<8;i++){
+   const c=pattern[i];if(c==='.'||c==='-')continue;
+   if(!key[c])throw Error('Note '+c);
+   let end=i+1;while(pattern[end]==='-')end++;
+   const micro=id===1?.021+rand()*.026:0;
+   play(kind,key[c]+transpose,pos(i)+micro,(pos(end)-pos(i))*(id===2?.86:.93),gain*(i%2?.87:1)*(end-i>1?1.07:.95),pan)
+  }
+ }
+ function cafe(){
+  // Root, walking bass colour, and a four-note rootless voicing.
+  const chords={
+   F:[41,48,52,57,60,67],Am:[45,40,55,60,64,71],D:[38,45,54,60,63,69],
+   Dm:[38,45,53,60,64,69],Gm:[43,38,53,58,62,69],C:[36,43,52,58,62,69],
+   B:[46,41,53,57,62,65],Bm:[46,41,53,56,61,65],A:[45,40,55,61,64,70],
+   E:[40,46,55,62,65,70],Eb:[39,46,55,58,62,65],Ab:[44,39,54,60,63,70],
+   G:[43,38,53,59,64,69],Db:[37,44,53,59,63,68],F6:[41,48,50,57,60,67]
+  };
+  const progression=[
+   'F Dm Gm C Am D Gm C','F Dm Gm C B Bm F6 A',
+   'Dm G Gm C Am D Gm C','B C Am Dm Gm C F6 C',
+   'F Dm Gm C Am D Gm C'
+  ].join(' ').split(' ');
+  const head=[
+   '.a-C-EDC d--f-aC- t--a.gf- e--g-aD- C---.age s--a-CJ- d-fgt-D- g-e-.g-a',
+   '.a-C-EDC d--f-aCD F-D-a-t- g--e.d-c d--f-aDC i-fh-C-- a-g-f-d- e-.i-e-g',
+   'a--D-EF- b-a-g--e t-a-g-fd e---g-a- C-b-a-ge s--a-J-C t--D-Fa- g-e-d-c-',
+   'f--a-DC- e-g-t-D- C--a.g-e f-a-C-E- D--t-a-f e--g-d-e c-df-a-- .g-e-.gc',
+   '.a-C-EDC d--f-a-C t--a-gfd e-g-a-D- C-E-G-EC s-a-C-J- d--f-a-t g-e-d-..'
+  ].join(' ').split(' ');
+  const marks=[[0,1.3,1],[1.61,.3,.64],[2.65,.91,.76]],late=[[.59,.78,.85],[2,1.04,1],[3.62,.26,.56]];
+  for(let i=0;i<bars;i++){
+   const p=i*4,[bass,fifth,...ch]=chords[progression[i]],next=chords[progression[(i+1)%bars]][0];
+   const verse=i>>3,light=verse===2,gain=[.89,.96,.83,1,.95][verse];
+   const walk=[bass,bass+(['Dm','Gm','Am','Bm'].includes(progression[i])?3:4),fifth,next+(next>=44?-1:1)];
+   for(let j=0;j<4;j++){
+    if((i<4||light)&&j%2)continue;
+    play('bass',walk[j],p+j+.012*rand(),(i<4||light)?1.58:.86,j%2?.18:.245,-.04)
+   }
+   const hits=i%4===3?[[0,1.74,1],[2.6,.47,.73]]:i%2?late:marks;
+   for(const [off,len,vel] of hits){
+    if(light&&off>2.5)continue;
+    ch.forEach((note,k)=>play('ep',note,p+off+k*.011+rand()*.014,len,.078*vel*gain*(k===3?.79:1),-.25+.075*k))
+   }
+   sing(light?'vibe':'reed',i,head[i],(light?.211:.236)*gain,.13,.106);
+   if([1,5,9,13,17,21,24,28,32,36].includes(i)){
+    for(let k=0;k<3;k++)play(light?'reed':'vibe',ch[3-k]+12,p+2.6+k*.37,.45,.056,-.39)
+   }
+   for(let j=0;j<4;j++){
+    const t=p+j+.009*rand(),hit=j%2;
+    play('hat',1,t,.28,(hit?.115:.076)*gain,.4);
+    if(hit||i%4===2)play('hat',2,t+.615,.21,.057,-.15);
+    if(hit){
+     play('brush',j,t-.08,.48,.062,-.24);
+     play('rim',0,t+.034,.3,light?.038:.065,-.19)
+    }
+    if(!hit)play('kick',0,t,.54,j===0?.139:.084)
+   }
+  }
+ }
+ function arcade(){
+  const chords={C:[36,60,64,67,72],Am:[33,57,60,64,69],F:[41,57,60,65,69],
+   G:[43,55,59,62,67],Em:[40,55,59,64,67],Dm:[38,57,62,65,69],
+   A:[45,57,61,64,69],E:[40,56,59,64,68],Bb:[34,58,62,65,70]};
+  const changes=[
+   'C G Am F C Em F G','C G Am F Dm G C E','Am Em F C Dm Am F E',
+   'F G Em Am Dm G C C','Am Em F C Bb F Dm G','C G Am F Dm G C G'
+  ].join(' ').split(' ');
+  const theme=[
+   'e.g.C-DC b-gd.g-b a.C.E-DC a--g.f-. e.geC-EG b-ge.g-b a-Cfa-CD b-g-d-gd',
+   'e.g.C-DC b-gd.g-b a.C.E-GE F-EC.a-g f-adf-aC b-gd.g-b C--ge-dc e-hbE---',
+   'a.bC-ECa g.be-g-e f.ga-Cag e-gc.e-g f.adF-ED C--e.a-. f-ga-C-D b-h-e-hb',
+   'C-DF-ECa b-DG-FDb E-ge.b-D C-ae.C-E F-ED-a-f g-bD-GED C-ge.c-e g---.g-e',
+   'a--e.C-E g--b.g-e f--a.Cag e--g.C-e t--d.f-t a--f.c-a f-ad.f-a g-bD-.gd',
+   'e.g.C-DC b-gd.g-b a.C.E-GA F-EC.a-g f-aD-FED b-DG-FDb C-EC-g-e d-b-g-..'
+  ].join(' ').split(' ');
+  for(let i=0;i<bars;i++){
+   const p=i*4,[bass,...ch]=chords[changes[i]],block=i>>3,breakdown=block===4;
+   const boost=breakdown?.78:1;
+   sing(block===2||block===4?'chip2':'chip',i,theme[i],.147*boost,.1,0,12);
+   if(block===1||block===3||block===5)
+    sing('chip2',i,theme[i],.058,-.33,0,0);
+   const pattern=i%2?[1,2,3,2,0,1,2,1]:[0,1,2,3,2,1,2,1];
+   for(let j=0;j<16;j++){
+    const t=p+j*.25;
+    if((!breakdown||j%4===0)&&(j%2===0||block===1||block===5))
+     play('blip',ch[pattern[j%8]]+(j%8===3?12:0),t,.23,j%2?.052:.073,j%4<2?-.4:.36);
+    if(j%2===0){
+     const root=j===6||j===14?bass+7:j===4||j===10?bass+12:bass;
+     if(!breakdown||j%4===0)play('tri',root,t,.39,.244);
+     if(!breakdown)play('tick',j%3,t,.18,j%4?.093:.063,.27)
+    }
+    if(j===0||(!breakdown&&(j===8||j===11&&i%2)))play('kick',0,t,.6,.21);
+    if(j===4||j===12)play('snare',1,t,.28,.14*boost,-.11);
+    if(i%8===7&&j>=13)play('snare',2,t,.16,.045*(j-12),.26)
+   }
+   if([7,15,23,31,39].includes(i))
+    [72,76,79,84].forEach((m,k)=>play('blip',m,p+3+k*.25,.24,.085,.3))
+  }
+ }
+ function ocean(){
+  // Slow 8-beat tides, with a different response from the glass voice on each pass.
+  const beds=[
+   [38,53,57,60,64],[34,53,57,62,65],[41,53,57,60,67],[36,55,58,62,65],
+   [38,53,57,60,64],[43,55,58,62,69],[34,53,57,62,65],[36,55,60,64,67],
+   [34,53,57,62,65],[36,55,60,64,67],[33,52,55,60,64],[38,53,57,60,64],
+   [43,53,58,62,69],[34,53,57,62,65],[36,55,60,64,67],[33,52,55,61,64]
+  ];
+  const motifs=[
+   'a--e..d- ...f..a- D----C.a ..f-d--- g--C..a- ..g-e--- d---.g-- ....e...',
+   'a--e..d- ...f..a- t---g-D- ....a--- f-a-C--D ...a-f-- e--g--D- C---g---',
+   'D--a-f-a ...D-F-- E---C-g- ...D-E-- C--a..e- ..g-e--- f--a-C-E D---a---',
+   't--g..d- ..a--t-- D---.a-f ...C-a-- g---e-C- ...D--g- a--e..i- ....e...'
+  ].join(' ').split(' ');
+  for(let i=0;i<bars;i++){
+   const [bass,...ch]=beds[i>>1],p=i*4,arc=sin(Math.PI*i/bars);
+   if(!(i%2)){
+    ch.forEach((v,j)=>play('tide',v,p-.84+j*.28,7.7,.071+arc*.025,[-.4,.15,.46,-.14][j]));
+    play('swell',i,p+.65,5,.25,i%4?.5:-.5)
+   }
+   play('sub',bass,p-.06,3.8,.164);
+   sing('glass',i,motifs[i],.135+arc*.041,.08);
+   if(i%2!==0){
+    play('sonar',ch[i%4]+12,p+1.6,2.4,.061,-.49);
+    if(i%4===3)play('sonar',ch[2]+12,p+2.35,1.45,.05,.52)
+   }
+   if(i>3&&i<29){
+    const steps=i>=15&&i<=23?[0,.75,1.5,2.25,2.75,3.5]:[0,1.5,2.75];
+    steps.forEach((t,j)=>play('glass',ch[(i+j)%4],p+t,.53,.038+arc*.023,j%2?.5:-.5));
+    play('kick',1,p,.61,.082);
+    if(i%2===0)play('kick',1,p+2.5,.4,.042)
+   }
+  }
+ }
+ if(id===1)cafe();else if(id===2)arcade();else if(id===3)ocean();else throw Error('track');
+ // Circular stereo delays keep the decay from being cut off at the loop point.
+ function echo(seconds,wet,cut,swap){
+  let a=0,b=0,j=size-round(sr*seconds),k=j-round(sr*.0067);
+  const x=new Float32Array(size),y=new Float32Array(size);
+  for(let i=0;i<size;i++){
+   a+=cut*((swap?R:L)[j]-a);b+=cut*((swap?L:R)[k]-b);
+   x[i]=wet*a;y[i]=wet*b;
+   if(++j===size)j=0;if(++k===size)k=0
+  }
+  for(let i=0;i<size;i++){L[i]+=x[i];R[i]+=y[i]}
+ }
+ if(id===3){echo(q*.75,.34,.23,true);echo(q*1.5,.26,.18,false);echo(2.4,.17,.12,true)}
+ if(id===2)echo(q*.75,.14,.5,true);
+ if(id===1)echo(q*.62,.082,.35,true);
+ for(const d of [.027,.041,.067,.097,.149,.227])echo(d,id===3?.18:id===1?.108:.036,.38,d<.1);
+ let energy=0;
+ for(let i=0;i<size;i++)energy+=L[i]*L[i]+R[i]*R[i];
+ const gain=[0,.155,.155,.155][id]/Math.sqrt(energy/(2*size));
+ for(let i=0;i<size;i++){
+  const edge=min(1,(size-i)/180,i/180);
+  L[i]=.82*Math.tanh(gain*L[i]/.82)*edge;
+  R[i]=.82*Math.tanh(gain*R[i]/.82)*edge
+ }
+ return {L,R,sr}
+}
+// End of track renderer
+const songs=[
+ {name:['留一盏星光','One Light Left'],style:['星夜钢琴','Night piano'],seconds:113.9922},
+ {name:['窗边第二杯','A Second Cup'],style:['咖啡馆轻爵士','Café jazz'],seconds:104.3478},
+ {name:['像素小行星','Pixel Planetoid'],style:['复古像素冒险','Arcade'],seconds:87.2727},
+ {name:['深蓝回声','Deep Blue Echo'],style:['深海氛围电子','Ambient ocean'],seconds:112.9412}
+];
+const orders=['shuffle','sequence','repeat'];
+const played=[];
+let loadedId=-1,requestId=0,pendingAudio=null,preloadTimer=0,radioTimer=0,musicError=false;
+function shuffleRound(current,first){
+ // A partial first bag counts the manually chosen song. Later rounds include all four.
+ const rest=songs.map((_,i)=>i).filter(i=>i!==current);
+ for(let i=rest.length-1;i>0;i--){
+  const j=Math.floor(Math.random()*(i+1));[rest[i],rest[j]]=[rest[j],rest[i]]
+ }
+ if(!first)rest.splice(1+Math.floor(Math.random()*rest.length),0,current);
+ return rest
+}
+function resetOrder(){
+ played.length=0;
+ data.upcoming=data.order==='shuffle'?shuffleRound(data.track,true):[]
+}
+function peekTrack(){
+ if(data.order!=='shuffle')return (data.track+1)%songs.length;
+ return data.upcoming[0]
+}
+function navigateTrack(direction){
+ if(data.order!=='shuffle')return (data.track+direction+songs.length)%songs.length;
+ if(direction<0){
+  if(!played.length)return data.track;
+  data.upcoming.unshift(data.track);return played.pop()
+ }
+ played.push(data.track);if(played.length>32)played.shift();
+ const next=data.upcoming.shift();
+ if(!data.upcoming.length)data.upcoming=shuffleRound(next,false);
+ return next
+}
+function cancelRender(){
+ const old=pendingAudio;pendingAudio=null;
+ if(old)old.abort.abort()
+}
+function renderInWorker(track,signal){
+ return new Promise((resolve,reject)=>{
+  const src='"use strict";('+function run(id){
+   const {L,R,sr}=renderTrack(id);postMessage({L,R,sr},[L.buffer,R.buffer])
+  }.toString()+')('+track+');\n'+renderTrack.toString();
+  const url=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
+  let worker;
+  try{worker=new Worker(url)}finally{URL.revokeObjectURL(url)}
+  const finish=()=>{worker.terminate();signal.removeEventListener('abort',cancel)};
+  const cancel=()=>{finish();reject(new DOMException('Track switched','AbortError'))};
+  signal.addEventListener('abort',cancel,{once:true});
+  worker.onerror=e=>{finish();reject(new Error(e.message))};
+  worker.onmessage=({data:{L,R,sr}})=>{
+   finish();
+   try{
+    if(L.length!==R.length||Math.abs(L.length/sr-songs[track].seconds)>.01)throw Error('Invalid song');
+    const buffer=ac.createBuffer(2,L.length,sr);
+    buffer.copyToChannel(L,0);buffer.copyToChannel(R,1);resolve(buffer)
+   }catch(e){reject(e)}
+  }
+ })
+}
+function getScore(track){
+ if(track===loadedId&&scoreBuffer)return Promise.resolve(scoreBuffer);
+ if(pendingAudio?.track===track)return pendingAudio.promise;
+ cancelRender();
+ const abort=new AbortController();
+ const promise=track===0?decodeScore():renderInWorker(track,abort.signal);
+ pendingAudio={track,abort,promise};
+ return promise
+}
+function position(){
+ return player?(ac.currentTime-startedAt+playFrom)%scoreBuffer.duration:playFrom
+}
+function warmNext(){
+ clearTimeout(preloadTimer);
+ if(!player||data.order==='repeat'||!data.sound||!data.music||document.hidden)return;
+ const left=scoreBuffer.duration-position();
+ preloadTimer=setTimeout(()=>{
+  if(!player||document.hidden||!data.sound||!data.music||data.order==='repeat')return;
+  const next=peekTrack();
+  getScore(next).catch(e=>{
+   if(e.name!=='AbortError'){
+    if(pendingAudio?.track===next)cancelRender();
+    console.warn('Could not preload music',e.message)
+   }
+  })
+ },Math.max(0,(left-12)*1000))
+}
 function startLoop(){
- if(player||!scoreBuffer||!data.sound||!data.music||document.hidden)return;
- const voice=ac.createBufferSource();
- voice.buffer=scoreBuffer;voice.loop=true;
- voice.connect(musicBus);
+ if(player||loadedId!==data.track||!scoreBuffer||!data.sound||!data.music||document.hidden)return;
+ const voice=ac.createBufferSource(),fade=ac.createGain();
+ voice.buffer=scoreBuffer;voice.loop=data.order==='repeat';
+ voice.connect(fade).connect(musicBus);voice.fade=fade;
  startedAt=ac.currentTime;
- musicBus.gain.cancelScheduledValues(startedAt);
- musicBus.gain.setValueAtTime(0,startedAt);
- musicBus.gain.setTargetAtTime(gainFor(data.musicVolume),startedAt,playFrom===0?.28:.055);
- voice.start(startedAt,playFrom);player=voice
+ updateVolumes();
+ fade.gain.setValueAtTime(0,startedAt);
+ fade.gain.setTargetAtTime(1,startedAt,playFrom===0?.12:.033);
+ voice.onended=()=>{
+  if(voice!==player)return;
+  player=null;playFrom=0;
+  if(data.order!=='repeat')data.track=navigateTrack(1);
+  save();refreshRadio();playScore()
+ };
+ voice.start(startedAt,playFrom);player=voice;warmNext();refreshRadio()
 }
 function stopLoop(){
+ clearTimeout(preloadTimer);
  if(!player)return;
- const t=ac.currentTime;
- playFrom=(playFrom+t-startedAt)%scoreBuffer.duration;
- musicBus.gain.setTargetAtTime(0,t,.012);
- player.stop(t+.06);player=null
+ playFrom=position();
+ const voice=player,t=ac.currentTime;player=null;voice.onended=null;
+ voice.fade.gain.setTargetAtTime(0,t,.012);
+ voice.stop(t+.075)
 }
 async function playScore(){
- if(!data.music){stopLoop();return}
- if(player)return;
+ if(!data.music){requestId++;stopLoop();cancelRender();return}
+ if(!data.sound||document.hidden)return;
+ if(player){warmNext();return}
+ const ticket=++requestId,id=data.track;
  try{
-  if(!scoreBuffer){
-   loadingScore??=decodeScore();
-   scoreBuffer=await loadingScore
-  }
+  musicError=false;
+  const score=getScore(id);
+  refreshRadio();
+  const next=await score;
+  if(ticket!==requestId||id!==data.track)return;
+  if(pendingAudio?.track===id)pendingAudio=null;
+  scoreBuffer=next;loadedId=id;
   startLoop()
  }catch(e){
-  loadingScore=null;data.music=false;save();
-  if($('musicVolume'))settings();
+  if(ticket!==requestId||e.name==='AbortError')return;
+  cancelRender();musicError=true;data.music=false;save();refreshRadio();
+  if($('musicVolume')&&modal.open)settings();
   toast(T('音乐加载失败，仍可使用音效','Music unavailable. Effects still work.'))
  }
+}
+function selectTrack(id,manual){
+ if(pendingAudio&&pendingAudio.track!==id)cancelRender();
+ stopLoop();playFrom=0;data.track=id;
+ if(manual)resetOrder();
+ data.sound=true;data.music=true;musicError=false;
+ save();audioStart();ui();refreshRadio()
+}
+function changeOrder(mode){
+ if(mode===data.order)return;
+ data.order=mode;resetOrder();save();
+ if(player&&player.loop!==(mode==='repeat')){
+  // Restart at the same sample so switching from a long-running loop keeps its position.
+  stopLoop();cancelRender();playScore()
+ }else if(player){
+  if(pendingAudio&&pendingAudio.track!==peekTrack())cancelRender();
+  warmNext()
+ }
+ refreshRadio()
 }
 function audioStart(){
  if(!data.sound||document.hidden){if(ac)ac.suspend().catch(audioFail);return}
@@ -586,7 +993,7 @@ function audioStart(){
 function audioFail(){
  data.sound=false;
  if(ac)ac.suspend().catch(()=>{});
- save();ui();toast(T('浏览器无法播放声音','Audio unavailable'))
+ save();ui();refreshRadio();toast(T('浏览器无法播放声音','Audio unavailable'))
 }
 function chime(m,at,len,vol){
  const f=440*2**((m-69)/12);
@@ -608,7 +1015,7 @@ document.addEventListener('visibilitychange',()=>{if(ac)audioStart()});
 
 const dateKey=()=>new Date().toISOString().slice(0,10);
 const modes=['story','daily','flow'],arrows=['↑','→','↓','←'];
-const blank=()=>({version:2,lang:'zh',sound:false,music:true,musicVolume:66,fxVolume:58,reduce:false,mode:'story',lv:0,dif:1,slots:{},best:{},records:{},total:0});
+const blank=()=>({version:2,lang:'zh',sound:false,music:true,track:0,order:'shuffle',upcoming:[],musicVolume:66,fxVolume:58,reduce:false,mode:'story',lv:0,dif:1,slots:{},best:{},records:{},total:0});
 const KEY='field-shift:starlight-2';
 let data=blank(),S,writeOK=true,busy=false,pending=null;
 const T=(cn,en)=>data.lang==='zh'?cn:en;
@@ -633,6 +1040,16 @@ function load(){
  try{
   const raw=localStorage.getItem(KEY);if(raw===null)return;
   const d=JSON.parse(raw);
+  // Older version 2 saves predate the radio. Keep all puzzle and mixer settings.
+  if(!('track' in d)&&!('order' in d)&&!('upcoming' in d)){
+   d.track=0;d.order='shuffle';d.upcoming=shuffleRound(0,true)
+  }
+  const trackOK=i=>Number.isInteger(i)&&i>=0&&i<songs.length;
+  if(!trackOK(d.track)||!orders.includes(d.order)||!Array.isArray(d.upcoming))throw Error('playlist');
+  if(d.order==='shuffle'){
+   if(!d.upcoming.length||d.upcoming.length>32+songs.length||
+      !d.upcoming.every((id,i)=>trackOK(id)&&id!==(i?d.upcoming[i-1]:d.track)))throw Error('shuffle')
+  }else if(d.upcoming.length)throw Error('queue');
   // Version 2 saves made before the mixer have neither slider.
   if(!('musicVolume' in d)&&!('fxVolume' in d)){
    d.musicVolume=66;d.fxVolume=58
@@ -1121,7 +1538,7 @@ function ui(){
  const l=S.lv,puzzle=S.mode==='story',daily=S.mode==='daily',mobile=matchMedia('(max-width:900px),(max-aspect-ratio:11/10)').matches;
  const L=S.custom??levels[l],st=S.custom?['自由造星','Puzzle lab','月岩 × '+L.pins+'　编号 '+L.code,'Rocks × '+L.pins+'　#'+L.code]:stories[l];
  $('nav').innerHTML=modes.map(m=>button(m,icon(m)+modeName(m),'','aria-pressed="'+(S.mode===m)+'"')).join('');
- $('actions').innerHTML=button('online',icon('cup'),'',title(T('每日星榜与人数','Daily leaderboard')))+button('sound',icon(data.sound?'music':'mute'),'',title(data.sound?T('静音','Mute'):T('开启声音','Enable sound')))+button('help',icon('help'),'',title(T('怎么玩','How to play')))+button('settings',icon('settings'),'',title(T('设置','Settings')));
+ $('actions').innerHTML=button('online',icon('cup'),'',title(T('每日星榜与人数','Daily leaderboard')))+button('radio',icon('music'),'',title(T('星夜电台 · 选曲','Night radio · Choose music')))+button('sound',icon(data.sound?'speaker':'mute'),'',title(data.sound?T('静音','Mute'):T('开启声音','Enable sound')))+button('help',icon('help'),'',title(T('怎么玩','How to play')))+button('settings',icon('settings'),'',title(T('设置','Settings')));
  $('story').innerHTML=puzzle?
  button('map',icon('grid')+(S.custom?' '+L.pins+'·'+L.code:' '+id2(l+1)+' / 24'),'map',title(T('选择关卡','Select level')))+
  '<h1>'+T(st[0],st[1])+'</h1><p class="copy">'+T(st[2],st[3])+'</p><div class="goal"><div class="row"><strong>'+T('收集星星','Collect stars')+'</strong><b class="mono gold">'+S.got+' / '+L.stars.length+'</b></div>'+stars(L.stars.length,S.got)+'</div>':
@@ -1158,12 +1575,98 @@ function chart(){
 function help(){
  dialog(T('怎么玩','How to play'),'<p>'+T('用方向键、WASD 或滑动棋盘改变重力。所有方块一起滑到底。同一块上的格子会一起走。','Use arrows, WASD or swipe. Gravity moves every piece to the edge. Connected cells in a piece travel together.')+'</p><p>'+T('任意颜色填满整行或整列就会消除。消掉带星星的格子即可收星。灰岩固定，不能参与消除。','Fill a row or column with any colors to clear it and collect its stars. Grey rocks block lines.')+'</p><p>'+T('星图不补块，不限步。每日和无尽每步从反方向补一块，按 R 可旋转下一块。按 Z 撤销，H 看提示。','Journey has no spawns or move limit. Daily and Endless add a piece from the opposite edge. R rotates it. Z undoes, H gives a hint.')+'</p><p>'+T('每天按 UTC 换题。每日入口被挡会移走最早的方块，每块扣 80 分。无尽入口被挡即结束。','Daily resets at UTC midnight. Blocked entries remove old pieces for 80 points each. In Endless a blocked entry ends the run.')+'</p>'+'<p class="small">'+T('在线版按每日随机标识统计开玩。浏览器只上报是否回访，不发送上次游玩日期。每日挑战完赛时发送操作序列验分，只有主动提交才公开昵称和成绩。','A random daily key counts starts. Only a return flag is sent, never the prior play date. Daily finishes send moves for verification. Only submitted nicknames and scores are public.')+'</p>'+button('close',T('知道了','Got it'),'primary wide'))
 }
+function paintCover(id){
+ const g=$('cover').getContext('2d');
+ const rect=(color,...r)=>{g.fillStyle=color;g.fillRect(...r)};
+ const [top,bottom,accent]=[['#272955','#875bb5','#ffda78'],['#763d50','#ed995f','#ffdfab'],['#221d5a','#7451c6','#fe85b0'],['#08405b','#09143c','#7affda']][id];
+ const sky=g.createLinearGradient(0,0,0,32);sky.addColorStop(0,top);sky.addColorStop(1,bottom);rect(sky,0,0,32,32);
+ for(let i=0;i<24;i++)rect(i%3?'#ffffff88':accent,(i*17+2)%31,(i*i+4)%29,1,1);
+ const star=(x,y)=>{rect(accent,x-1,y,3,1);rect('#fff',x,y-1,1,3)};
+ if(id===0){
+  star(6,7);star(17,14);
+  rect(accent,21,5,6,6);rect(accent,20,6,8,4);rect(top,23,4,5,5);
+  for(let i=0;i<8;i++){
+   const y=18+i*5%9;rect('#141c42',4*i,y,4,14);
+   rect(i===3?accent:'#69639c',4*i+1,y+2,2,2)
+  }
+ }else if(id===1){
+  rect('#552c44',0,24,32,8);rect('#ffbb7d',4,24,24,1);
+  rect(accent,20,14,7,6);rect('#98514e',21,15,4,4);
+  rect(accent,7,12,15,10);rect(accent,9,22,11,2);rect('#663248',8,13,13,2);
+  rect('#fffbdf',8,16,2,4);rect('#e89065',19,16,3,6);
+  for(let i=0;i<8;i++)rect('#fff7daaa',13+Math.round(Math.sin(i)),3+i,1,1);
+  star(22,7)
+ }else if(id===2){
+  star(5,8);star(26,23);
+  for(let y=-8;y<=8;y++){
+   const w=Math.round(Math.sqrt(72-y*y));
+   rect(y<0?accent:'#be519e',16-w,16+y,2*w+1,1)
+  }
+  rect('#ffd9a3',12,10,5,2);rect('#ffb193',10,12,2,2);
+  for(let i=0;i<13;i++)rect('#ffe48c',3+i*2,22-i,3,2)
+ }else{
+  for(let i=0;i<5;i++)for(let y=16;y<24+i%2*4;y++)rect('#86edff99',10+3*i+Math.round(Math.sin(y+i)),y,1,1);
+  rect('#429ec1',8,10,17,6);rect(accent,10,7,13,7);rect(accent,13,5,7,3);
+  rect('#fff',13,8,4,2);rect('#234567',13,12,1,2);rect('#234567',19,12,1,2);
+  star(6,21);star(26,5)
+ }
+}
+function clockText(t){return Math.floor(t/60)+':'+id2(Math.floor(t%60))}
+function radioTime(){
+ if(!$('seek')||!modal.open){clearInterval(radioTimer);return}
+ const slider=$('seek');
+ if(!slider.matches(':active')){
+  slider.value=position();$('elapsed').textContent=clockText(position())
+ }
+}
+function musicActive(){return data.sound&&data.music&&!!(player||pendingAudio)}
+function refreshRadio(){
+ if(!modal.open)return;
+ const song=songs[data.track];
+ if($('songLabel'))$('songLabel').textContent=T(...song.name);
+ if(!$('radio'))return;
+ paintCover(data.track);
+ $('nowTitle').textContent=T(...song.name);
+ $('nowStyle').textContent=T(...song.style);
+ const active=musicActive(),label=active?T('暂停音乐','Pause music'):T('播放音乐','Play music');
+ $('radioStatus').textContent=musicError?T('加载失败，按播放键重试','Unavailable · Retry'):!active?T('待播放','Ready'):!player?T('正在准备…','Preparing…'):data.musicVolume?T('正在播放','Playing'):T('音量为零','Zero volume');
+ const toggle=$('playPause');
+ toggle.innerHTML=icon(active?'pause':'play');toggle.title=label;toggle.setAttribute('aria-label',label);
+ songs.forEach((s,i)=>$('track'+i).setAttribute('aria-pressed',i===data.track));
+ orders.forEach(m=>$(m).setAttribute('aria-pressed',m===data.order));
+ $('seek').max=song.seconds-.1;
+ $('duration').textContent=clockText(Math.round(song.seconds));radioTime()
+}
+function openRadio(){
+ const modeNames=[T('随机循环','Shuffle'),T('顺序循环','In order'),T('单曲循环','Repeat one')];
+ dialog(T('星夜电台','Night radio'),'<div id="radio">'+
+  '<div class="now"><canvas id="cover" width="32" height="32" aria-hidden="true"></canvas><div aria-live="polite"><div id="radioStatus"></div><strong id="nowTitle"></strong><div id="nowStyle"></div></div></div>'+
+  '<label class="volume"><span id="elapsed"></span><input id="seek" type="range" min="0" step=".1" aria-label="'+T('播放进度','Seek')+'"><span id="duration"></span></label>'+
+  '<div class="transport">'+button('previous',icon('prevSong'),'',title(T('上一首','Previous')))+
+  button('playPause','','','id="playPause"')+button('advance',icon('nextSong'),'',title(T('下一首','Next')))+'</div>'+
+  '<div class="orders">'+orders.map((m,i)=>button(m,modeNames[i],'','id="'+m+'"')).join('')+'</div>'+
+  '<div class="songList">'+songs.map((s,i)=>button('track'+i,'<span>'+id2(i+1)+'</span>'+T(...s.name)+'<small>'+T(...s.style)+'</small><time>'+clockText(Math.round(s.seconds))+'</time>','','id="track'+i+'"')).join('')+'</div>'+
+  '<label class="volume level">'+icon('speaker')+'<input id="radioVolume" type="range" aria-label="'+T('音乐音量','Music volume')+'" value="'+data.musicVolume+'"><output for="radioVolume">'+data.musicVolume+'%</output></label></div>');
+ $('seek').oninput=e=>$('elapsed').textContent=clockText(e.target.valueAsNumber);
+ $('seek').onchange=e=>{
+  const active=musicActive();
+  stopLoop();playFrom=e.target.valueAsNumber;
+  if(active)audioStart();
+  refreshRadio()
+ };
+ $('radioVolume').oninput=e=>{
+  data.musicVolume=e.target.valueAsNumber;e.target.nextElementSibling.textContent=data.musicVolume+'%';
+  updateVolumes();refreshRadio()
+ };
+ $('radioVolume').onchange=save;
+ clearInterval(radioTimer);refreshRadio();radioTimer=setInterval(radioTime,400)
+}
 function settings(){
  const on=b=>b?T('开','On'):T('关','Off');
  const slider=(key,label)=>'<label class="volume"><span>'+label+'</span><input id="'+key+'" type="range" min="0" max="100" step="1" value="'+data[key]+'"><output for="'+key+'">'+data[key]+'%</output></label>';
  dialog(T('设置','Settings'),button('lang','中文 / English','wide')+
   button('soundSet',T('总声音　','Audio　')+on(data.sound),'wide')+
-  '<div class="mixer"><div class="song"><strong>'+icon('music')+T(' 留一盏星光',' One Light Left')+'</strong>'+
+  '<div class="mixer"><div class="song">'+button('radio',icon('music')+'<span id="songLabel">'+T(...songs[data.track].name)+'</span>','','title="'+T('选曲','Choose music')+'"')+
   button('musicSet',T('配乐','Music')+' '+on(data.music),'','aria-pressed="'+data.music+'"')+'</div>'+
   slider('musicVolume',T('音乐','Music'))+slider('fxVolume',T('音效','Effects'))+
   (!data.sound?'<small>'+T('当前已静音，打开总声音即可试听。','Turn audio on to listen.')+'</small>':'')+'</div>'+
@@ -1197,6 +1700,20 @@ function share(){
 }
 function action(k){
  if(busy)return;
+ if(k==='radio'){openRadio();return}
+ if(k==='playPause'){
+  data.music=!musicActive();
+  if(data.music)data.sound=true;
+  audioStart();save();ui();refreshRadio();return
+ }
+ if(k==='previous'||k==='advance'){
+  const previous=k==='previous';
+  if(previous&&data.order==='shuffle'&&!played.length)selectTrack((data.track+songs.length-1)%songs.length,true);
+  else selectTrack(navigateTrack(previous?-1:1),false);
+  return
+ }
+ if(/^track[0-3]$/.test(k)){selectTrack(+k.at(-1),true);return}
+ if(orders.includes(k)){changeOrder(k);return}
  if(k==='online'){onlineBoard();return}
  if(k==='close'){modal.close();return}
  if(k==='today'){modal.close();mount(fresh('daily'));return}
@@ -1248,7 +1765,7 @@ function offerToday(){
   button('today',T('开始今日挑战','Start today’s puzzle'),'primary wide')+
   button(S.done?'result':'close',S.done?T('查看上次成绩','Previous result'):T('继续上一局','Continue previous run'),'wide'))
 }
-load();logo();panorama();
+load();if(data.order==='shuffle'&&!data.upcoming.length)resetOrder();logo();panorama();
 const landing=location.hash==='#daily'?'daily':data.mode;
 mount(data.slots[landing]??fresh(landing));offerToday();
 if(location.hash==='#board')onlineBoard();
