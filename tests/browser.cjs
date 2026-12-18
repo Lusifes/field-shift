@@ -2,7 +2,8 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'); (as
 const get=()=>p.evaluate(()=>JSON.stringify(S)),view=async(width,height)=>p.setViewportSize({width,height});
 await snap('desktop');
 await click('sound');await p.waitForFunction(()=>ac&&ac.state==='running');
-console.log('Audio:',await p.evaluate(()=>[ac.state,beat]));
+await p.waitForFunction(()=>player&&scoreBuffer&&scoreBuffer.duration>113);
+console.log('Audio:',await p.evaluate(()=>[ac.state,scoreBuffer.duration]));
 await click('sound');await p.waitForFunction(()=>ac.state==='suspended');
 await view(360,740);await snap('phone');
 let cd=await p.context().newCDPSession(p);

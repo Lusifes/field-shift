@@ -13,7 +13,7 @@
 - **方向键 / WASD / 滑动或鼠标拖动** 改变全局重力。有连接条的格子一起滑动，填满任意横行或竖列就消除，不限颜色。消除切断方块时，碎片会分开继续滑。
 - **Z** 撤销，最多保留 80 步。**H** 给星图提示。**R** 旋转每日与无尽的下一块。右上角可以打开音乐、切换中英文、减少动效。
 - **进度** 每步保存在当前浏览器。没有倒计时，关掉页面下次可以续玩。请尽量沿用同一浏览器和文件位置。移动文件、隐私模式或清理站点数据可能使进度不可用。三个模式各保存一局，更换关卡或难度会替换该模式的当前局。旧版存档键保留，成绩分开计算。
-- **声音** 默认静音。打开后可单独关闭背景乐。原声由 Web Audio 合成，页面进入后台时暂停。出于浏览器播放限制，重新打开后可能需要先操作一步。
+- **声音** 默认静音，点击右上角扬声器开启。在设置里分别调节音乐和音效，默认音乐 66%、音效 58%。关闭配乐再打开会从原处续播。页面隐藏时暂停，重新打开后可能需要先操作一步。
 
 ## 选一局
 
@@ -44,10 +44,17 @@
 
 从 [2048 的移动与存档](https://github.com/gabrielecirulli/2048/blob/master/js/game_manager.js) 借鉴单步反馈和续玩，从 [A Dark Room 的房间事件](https://github.com/doublespeakgames/adarkroom/blob/main/script/room.js) 借鉴短句叙事，从 [Mindustry 的音轨控制](https://github.com/Anuken/Mindustry/blob/master/core/src/mindustry/audio/SoundControl.java) 借鉴游戏状态与音乐联动。场景、角色、关卡、音乐均为本版制作，未引入上述项目的源码或素材。
 
+## 原声 · 留一盏星光
+
+《留一盏星光》（One Light Left）是一首约 1 分 54 秒的 D 大调 6/8 拍循环曲。立式钢琴弹出主题，大提琴和小提琴接入，钟琴采样与合成泛音组成八音盒音色。音乐已嵌入 HTML，离线可用，首次开启时才解码。移动与消除音效由 Web Audio 实时合成。
+
+录音采样来自 [Versilian Studios · VSCO 2 Community Edition](https://versilian-studios.com/vsco-community/)（CC0）。感谢 [Simon Dalzell / Ivy Audio 的钢琴录音](https://github.com/sgossner/VSCO-2-CE/blob/440300901dfe9275fd84e0b7763af1f8443ae62e/Keys/Upright%20Piano/Info.txt)。[乐谱和渲染脚本](music/score.py)使用 NumPy 和 SciPy。[采样清单](music/sources.json)列出[固定版本](https://github.com/sgossner/VSCO-2-CE/tree/440300901dfe9275fd84e0b7763af1f8443ae62e)的相对路径与 Git blob 哈希。要重新渲染，将清单列出的 WAV 按文件名放到 music 目录，从该目录运行 `python score.py` 得到 mix.wav。游戏内版本为 44.1 kHz 双声道 MP3，128 kbps。
+
 ## 代码和验证
 
 - 基于 Lusifes/field-shift 的 9e7f6edb0111cc8a13d7bcfa7624d13e4771f89c。保留 MIT 许可。
-- index.html 包含全部源码。travel 计算重力、消除、碎片与动画帧。solve 搜索解。levels、stories 保存关卡和剧情。generate 生成编号谜题。panorama 与 render 负责绘制。tune 与 fx 负责声音。
+- index.html 包含游戏运行所需的代码与配乐。travel 计算重力、消除、碎片与动画帧。solve 搜索解。levels、stories 保存关卡和剧情。generate 生成编号谜题。panorama 与 render 负责绘制。playScore 与 fx 负责声音。
+- 运行 `node tests/audio.cjs` 验证音频解码、独立音量、静音、续播和旧存档迁移。无头 Edge 下模拟页面隐藏通知，设置环境变量 AUDIO_HEADED=1 可测试实际标签页切换。
 - 在本目录执行 `node tests/check.cjs` 可检查所有最短解、40 组生成题、三个难度的每日局重放与无尽模拟。需要 Node.js 20 或更高，运行游戏本身不需要 Node.js。
 - 如已安装 Playwright 和 Microsoft Edge，可执行 `node tests/browser.cjs`。使用独立临时浏览器上下文，不写玩家存档。
 - 在线榜单服务独立部署。server/board.mjs 是 Worker 的 /v1 处理函数，server/schema.sql 是 D1 初始化结构。使用 `node tests/export-replay.cjs server/replay.mjs` 从 index.html 提取验分规则。变更玩法后需同步部署验分服务，GitHub Pages 仅发布静态文件。
