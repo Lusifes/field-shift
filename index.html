@@ -112,6 +112,31 @@ textarea{width:100%;user-select:text;font:14px/1.4 Consolas,monospace}
 }
 @media(max-height:700px) and (max-width:900px){:root{--size:min(88vw,48svh)}main{gap:7px;padding-bottom:7px}header{gap:6px;padding:6px 4vw}#pad button{padding:4px 14px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+#modal:has(#onlineView){width:min(475px,94vw);padding:clamp(15px,4vw,25px)}
+#onlineView input{background:#0d1734;border:1px solid #546788;border-radius:10px;padding:8px;min-width:0;font:inherit}
+#onlineView button{padding:8px 12px;flex-shrink:0}
+#onlineView a{text-decoration:none}
+#activity,.bracket{display:flex;gap:6px;margin:12px 0}
+#activity{background:#09163390;border:1px solid var(--line);border-radius:14px;padding:14px 0}
+#activity div,.bracket button{flex:1}
+#activity div{font-size:14px;text-align:center;color:#cbd9f7}
+#activity div+div{border-left:1px solid var(--line)}
+#activity b{display:block;color:var(--gold);font:700 26px/1.35 Consolas,monospace}
+.bracket button[aria-pressed=true]{color:#102138;background:var(--mint)}
+#publishScore{padding:10px 0;font-size:14px}
+#publishScore input{width:100%}
+#publishScore label{display:block;margin-bottom:6px;color:var(--gold)}
+#leaderList{background:#0c173378;border-radius:12px;max-height:34svh;overflow:auto;text-align:center;padding:12px 10px;color:#c9d8fa;font-size:14px}
+.leader{display:grid;grid-template-columns:34px 1fr auto auto;text-align:left;gap:7px;align-items:center;padding:9px 0}
+.leader+.leader{border-top:1px solid var(--line)}
+.leader span:nth-child(2){overflow-wrap:anywhere;color:white;unicode-bidi:isolate}
+.leader:nth-child(-n+3) span:first-child{color:var(--gold);font-weight:bold}
+.leader span:last-child{font:bold 17px Consolas;color:var(--mint);text-align:right;min-width:56px}
+#onlineView .fine,#rankFeedback{font-size:14px;line-height:1.55}
+#rankFeedback{color:var(--mint);overflow-wrap:anywhere}
+#sync,#sendStatus{color:var(--gold)}
+.actions [data-do=online]{color:var(--gold)}
+@media(max-width:390px){.actions{gap:5px}#logo{width:124px}#onlineView button{padding:8px}#boardDay{width:144px}}
 </style>
 </head>
 <body>
@@ -569,8 +594,12 @@ function drawShape(s){
 }
 function rotateNext(){
  if(S.mode==='story'||S.done||busy)return;
- const h=Math.max(...S.next.map(x=>Math.floor(x/8)));
- S.next=S.next.map(x=>(x%8)*8+h-Math.floor(x/8));save();ui()
+ rotatePiece(S);save();ui()
+}
+function rotatePiece(s){
+ const h=Math.max(...s.next.map(x=>Math.floor(x/8)));
+ s.next=s.next.map(x=>(x%8)*8+h-Math.floor(x/8));
+ if(s.mode==='daily'&&typeof s.replay==='string')s.spin=(s.spin+1)%4
 }
 function place(s,d){
  const n=s.n,maxX=Math.max(...s.next.map(x=>x%8)),maxY=Math.max(...s.next.map(x=>Math.floor(x/8)));
@@ -585,14 +614,15 @@ function place(s,d){
  }
  return false
 }
-function fresh(mode,lv=data.lv,custom=null){
- const day=dateKey(),s={mode,lv,dif:data.dif,n:mode==='story'?8:9-data.dif,date:day,steps:0,lines:0,score:0,got:0,forgot:0,done:false,undo:[],a:[],seed:hash(mode==='daily'?day+'-'+data.dif+'-night2':String(Math.random()))};
+function fresh(mode,lv=data.lv,custom=null,day=dateKey(),dif=data.dif){
+ const s={mode,lv,dif,n:mode==='story'?8:9-dif,date:day,steps:0,lines:0,score:0,got:0,forgot:0,done:false,undo:[],a:[],seed:hash(mode==='daily'?day+'-'+dif+'-night2':String(Math.random()))};
+ if(mode==='daily'){s.replay='';s.spin=0}
  if(mode==='story'){
   if(custom)s.custom=custom;
   s.a=unpack(custom??levels[lv])
  }else{
   drawShape(s);
-  for(let i=0;i<3+data.dif;i++){
+  for(let i=0;i<3+dif;i++){
    if(!place(s,2))throw Error('initial spawn');
    s.a=travel(s.a,s.n,2).a
   }
@@ -612,6 +642,10 @@ function switchMode(mode){
 function snapshot(s){let {undo,...state}=s;return structuredClone(state)}
 function step(s,d,frames){
  const before=s.a,story=s.mode==='story';
+ if(s.mode==='daily'&&typeof s.replay==='string'){
+  s.replay+=(4*s.spin+d).toString(16);
+  s.spin=0
+ }
  function fall(){
   const q=travel(s.a,s.n,d,frames);
   s.a=q.a;s.lines+=q.lines;s.got+=q.stars;
@@ -654,7 +688,7 @@ function move(d){
  if(!step(S,d,frames)){toast(T('这个方向到底啦，换一边试试','At the edge. Try another way.'));return}
  S.undo.push(prev);if(S.undo.length>80)S.undo.shift();
  if(S.done)record();
- busy=true;save();ui();
+ busy=true;save();ui();reportMove();
  const n=S.lines-prev.lines;
  if(S.forgot>prev.forgot)toast(T('入口堵住了，移走最早的方块','Entry blocked. Oldest piece removed.'));
  fx(n,S.done&&S.mode==='story');
@@ -743,6 +777,118 @@ function constellation(){
 }
 
 const modal=$('modal');
+// Daily board. A new random player key each UTC day, never shared with the public list.
+const BOARD='https://field-shift-starlight.silver-joy-9927.chatgpt.site',liveGame=location.origin==='https://lusifes.github.io'&&location.pathname.startsWith('/field-shift/');
+const liveDif=i=>[T('轻松','Easy'),T('标准','Normal'),T('硬核','Hard')][i];
+let trackedDay='',reached=0,reporting=false,latestEvent=null,notice='',boardRead=0;
+function dailyTag(day){
+ // Use one dated record so no key survives indefinitely in storage.
+ const key='field-shift:online-id',raw=localStorage.getItem(key);
+ if(raw!==null){
+  const saved=JSON.parse(raw);
+  if(!saved||typeof saved.day!=='string'||typeof saved.tag!=='string'||!/^[a-f0-9]{64}$/.test(saved.tag))throw Error('identity');
+  if(saved.day===day)return saved.tag
+ }
+ const tag=Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');
+ localStorage.setItem(key,JSON.stringify({day,tag}));
+ return tag
+}
+async function requestBoard(path,payload){
+ const req={cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(12000)};
+ if(payload)Object.assign(req,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+ const r=await fetch(BOARD+'/v1'+path,req);
+ if(!r.ok)throw Error(String(r.status));
+ return r.json()
+}
+function canRank(s){
+ return s?.mode==='daily'&&s.date===dateKey()&&s.done&&typeof s.replay==='string'&&/^[a-f0-9]{60}$/.test(s.replay)
+}
+function runData(s){return {dif:s.dif,score:s.score,lines:s.lines,replay:s.replay}}
+function reportMove(){
+ if(!liveGame||!writeOK)return;
+ const day=dateKey();
+ if(day!==trackedDay){trackedDay=day;reached=0;latestEvent=null;notice=''}
+ const level=canRank(S)?3:S.mode==='daily'&&S.date===day?2:1;
+ if(level<=reached)return;
+ if(!latestEvent||level>latestEvent.level)latestEvent={day,level,...(level===3?runData(S):{})};
+ flushEvents()
+}
+async function flushEvents(){
+ if(reporting||!latestEvent||latestEvent.day!==dateKey())return;
+ reporting=true;
+ const {level,day,...run}=latestEvent;
+ try{
+  const result=await requestBoard('',{day,tag:dailyTag(day),event:['','play','daily','finish'][level],...run});
+  if(!result.ok)throw Error('report');
+  if(day===trackedDay){reached=Math.max(reached,level);notice=''}
+ }catch{notice=T('开玩或完赛统计未同步，可刷新重试。','Activity not synced. Refresh to retry.')}
+ finally{
+  reporting=false;
+  if(latestEvent&&(latestEvent.day!==day||latestEvent.level>level))flushEvents();
+  else if(reached>=level)latestEvent=null
+ }
+}
+addEventListener('online',flushEvents);
+function onlineBoard(day=dateKey(),dif=S.dif,feedback=''){
+ const same=day===dateKey(),run=data.slots.daily;
+ const eligible=liveGame&&writeOK&&same&&canRank(run)&&run.dif===dif;
+ const submit=eligible?'<form id="publishScore"><label for="alias">'+T('本局 ','Run ')+run.score.toLocaleString()+T(' 分 · 公开昵称',' pts · Public name')+'</label><div class="row"><input id="alias" maxlength="12" required autocomplete="off" placeholder="'+T('1–12 个字、数字、_ 或 -','1–12 letters, digits, _ or -')+'"><button class="primary" type="submit">'+T('提交成绩','Submit')+'</button></div><small id="sendStatus" role="status"></small></form>':'';
+ dialog(T('每日星榜','Daily leaderboard'),
+ '<div id="onlineView"><div class="row"><input aria-label="UTC" type="date" id="boardDay" max="'+dateKey()+'" value="'+day+'"><small>UTC</small><button id="refreshBoard">'+T('刷新','Refresh')+'</button></div>'+
+ '<div id="activity">'+[T('全游戏开玩','All players'),T('挑战开玩','Daily starts'),T('挑战完赛','Finishes')].map((s,i)=>'<div>'+s+'<b id="metric'+i+'">—</b></div>').join('')+'</div>'+
+ '<div class="bracket">'+[0,1,2].map(i=>'<button data-bracket="'+i+'" aria-pressed="'+(dif===i)+'">'+liveDif(i)+'</button>').join('')+'</div>'+
+ '<p id="rankFeedback" class="mint" role="status" hidden></p>'+submit+
+ '<div id="leaderList" role="status">'+T('正在读取…','Loading…')+'</div>'+
+ '<p class="fine" id="sync"></p><p class="fine">'+T('按 UTC 日、匿名浏览器跨难度去重。每个难度保留个人最佳，展示前 50 名。得分相同时先比消除数，再比提交先后。','Counts use unique browsers across difficulties per UTC day. Top 50 per difficulty, one best per player. Ties use lines, then earlier submission.')+'</p>'+
+ '<div class="row">'+button('records',T('本地排行','Local scores'))+'<a class="mint" target="_blank" rel="noopener noreferrer" href="'+BOARD+'">'+T('独立榜单','Full page')+'</a></div></div>');
+ const box=$('onlineView'),id=++boardRead;
+ function message(s){$('rankFeedback').hidden=!s;$('rankFeedback').textContent=s}
+ message(feedback||(!liveGame?T('离线版不统计或提交，请从在线版参赛。','Use the online game to participate.'):!writeOK?T('存储不可用，无法参赛。','Storage is unavailable.'):same&&run?.done&&run.date===day&&run.dif===dif&&!eligible?T('旧局缺少回放，请新开一局参赛。','Start a new run to record a replay.'):same&&!eligible?T('完成今天的 60 步挑战，即可自愿提交昵称。','Finish today’s 60 moves to submit a nickname.'):'' ));
+ $('boardDay').onchange=e=>{if(e.target.value&&e.target.validity.valid)onlineBoard(e.target.value,dif)};
+ $('refreshBoard').onclick=async()=>{await flushEvents();if(box.isConnected)onlineBoard(day,dif)};
+ box.querySelectorAll('[data-bracket]').forEach(b=>b.onclick=()=>onlineBoard(day,+b.dataset.bracket));
+ $('sync').textContent=notice;
+ if(eligible){
+  const name=$('alias'),status=$('sendStatus');
+  if(typeof data.alias==='string')name.value=data.alias;
+  $('publishScore').onsubmit=async e=>{
+   e.preventDefault();
+   const nickname=name.value.trim().normalize('NFC');
+   if(!/^[\p{L}\p{N}_-]{1,12}$/u.test(nickname)){status.textContent=T('限 1–12 个文字、数字、下划线或连字符。','Use 1–12 letters, numbers, _ or -.');return}
+   const send=e.target.querySelector('button');send.disabled=true;
+   status.textContent=T('正在重放验分…','Checking replay…');
+   try{
+    if(day!==dateKey())throw Error('409');
+    const v=await requestBoard('',{event:'submit',day,nickname,tag:dailyTag(day),...runData(run)});
+    if(!v.ok||!Number.isInteger(v.mine?.pos))throw Error('response');
+    data.alias=nickname;save();reached=3;notice='';
+    if(box.isConnected&&modal.open)onlineBoard(day,dif,(v.improved?T('已上榜','Published'):T('已保留最佳','Best kept'))+' · '+v.mine.nickname+' · #'+v.mine.pos+' · '+v.mine.score)
+   }catch(e){
+    send.disabled=false;
+    status.textContent=e.message==='409'?T('已过 UTC 截止时间。','UTC day ended.'):e.message==='422'?T('回放不一致，未上榜。','Replay mismatch.'):T('提交未确认，请刷新或重试。','Unconfirmed. Refresh or retry.')
+   }
+  }
+ }
+ if(!liveGame&&location.protocol==='file:'){
+  $('leaderList').innerHTML='<a class="mint" href="https://lusifes.github.io/field-shift/#daily" target="_blank" rel="noopener">'+T('打开在线每日挑战','Open daily challenge')+'</a>';return
+ }
+ requestBoard('?day='+day+'&dif='+dif).then(v=>{
+  if(!box.isConnected||id!==boardRead)return;
+  const counts=[v.players,v.daily,v.finished];
+  if(v.day!==day||v.dif!==dif||!counts.every(Number.isSafeInteger)||!Array.isArray(v.top))throw Error('data');
+  counts.forEach((v,i)=>$('metric'+i).textContent=v.toLocaleString());
+  const list=$('leaderList');list.replaceChildren();
+  if(!v.top.length){list.textContent=T('还没有公开成绩，来拿第一名吧。','No published scores yet.');return}
+  v.top.forEach((p,i)=>{
+   const row=document.createElement('div');row.className='leader';
+   for(const text of ['#'+(i+1),p.nickname,p.lines+T(' 行',' lines'),p.score.toLocaleString()]){
+    const cell=document.createElement('span');cell.textContent=text;row.append(cell)
+   }
+   list.append(row)
+  })
+ }).catch(()=>{if(box.isConnected)$('leaderList').textContent=T('暂时读不到榜单，请稍后刷新。','Board unavailable. Refresh to retry.')})
+}
+
 function button(id,label,cls='',attrs=''){return '<button data-do="'+id+'" class="'+cls+'" '+attrs+'>'+label+'</button>'}
 function title(s){return 'title="'+s+'" aria-label="'+s+'"'}
 function tool(id,name,key,disabled=false){
@@ -762,11 +908,11 @@ function ui(){
  const l=S.lv,puzzle=S.mode==='story',daily=S.mode==='daily',mobile=matchMedia('(max-width:900px),(max-aspect-ratio:11/10)').matches;
  const L=S.custom??levels[l],st=S.custom?['自由造星','Puzzle lab','月岩 × '+L.pins+'　编号 '+L.code,'Rocks × '+L.pins+'　#'+L.code]:stories[l];
  $('nav').innerHTML=modes.map(m=>button(m,icon(m)+modeName(m),'','aria-pressed="'+(S.mode===m)+'"')).join('');
- $('actions').innerHTML=button('sound',icon(data.sound?'music':'mute'),'',title(data.sound?T('静音','Mute'):T('开启声音','Enable sound')))+button('help',icon('help'),'',title(T('怎么玩','How to play')))+button('settings',icon('settings'),'',title(T('设置','Settings')));
+ $('actions').innerHTML=button('online',icon('cup'),'',title(T('每日星榜与人数','Daily leaderboard')))+button('sound',icon(data.sound?'music':'mute'),'',title(data.sound?T('静音','Mute'):T('开启声音','Enable sound')))+button('help',icon('help'),'',title(T('怎么玩','How to play')))+button('settings',icon('settings'),'',title(T('设置','Settings')));
  $('story').innerHTML=puzzle?
  button('map',icon('grid')+(S.custom?' '+L.pins+'·'+L.code:' '+id2(l+1)+' / 24'),'map',title(T('选择关卡','Select level')))+
  '<h1>'+T(st[0],st[1])+'</h1><p class="copy">'+T(st[2],st[3])+'</p><div class="goal"><div class="row"><strong>'+T('收集星星','Collect stars')+'</strong><b class="mono gold">'+S.got+' / '+L.stars.length+'</b></div>'+stars(L.stars.length,S.got)+'</div>':
- button('difficulty',icon('settings')+rankName(),'map')+'<h1>'+(daily?S.date.slice(5).replace('-',' / '):T('自由落体','Free fall'))+'</h1><p class="copy">'+(daily?T('60 步，看看你能消掉多少行。堵住入口会移走旧方块并扣分。','60 moves. A blocked entry costs a piece and 80 points.'):T('慢慢来，没有计时器。新方块进不来时，本次旅程结束。','No rush. Play until the next piece can’t enter.'))+'</p><div class="goal"><div class="row"><b>'+T('得分','Score')+'</b>'+button('records',icon('cup'),'icon',title(T('排行榜','Scores')))+'</div><div class="num gold">'+S.score.toLocaleString()+'</div></div>';
+ button('difficulty',icon('settings')+rankName(),'map')+'<h1>'+(daily?S.date.slice(5).replace('-',' / '):T('自由落体','Free fall'))+'</h1><p class="copy">'+(daily?T('60 步，看看你能消掉多少行。堵住入口会移走旧方块并扣分。','60 moves. A blocked entry costs a piece and 80 points.'):T('慢慢来，没有计时器。新方块进不来时，本次旅程结束。','No rush. Play until the next piece can’t enter.'))+'</p><div class="goal"><div class="row"><b>'+T('得分','Score')+'</b>'+button(daily?'online':'records',icon('cup'),'icon',title(daily?T('每日星榜','Daily board'):T('本地排行','Local scores')))+'</div><div class="num gold">'+S.score.toLocaleString()+'</div></div>';
  const stat=(label,x,cls)=>'<div><div class="small">'+label+'</div><div class="num '+cls+'">'+x+'</div></div>';
  $('stats').innerHTML=stat(daily?T('剩余步数','Left'):T('已用步数','Moves'),daily?60-S.steps:S.steps,'mint')+(puzzle?stat(T('最优步数','Optimal'),L.path.length,'gold'):'<div><div class="small">'+T('下一块','Next')+'</div><canvas id="next" width="180" height="135"></canvas></div>');
  if(!puzzle){
@@ -789,14 +935,15 @@ function result(){
  '<p class="num gold">'+S.score.toLocaleString()+'</p><p>'+S.steps+T(' 步　·　',' moves · ')+S.lines+T(' 条消除',' lines')+'</p>')+
  (S.custom?button('lab',T('再造一张','New puzzle'),'primary wide'):button(story?(S.lv===23?'map':'forward'):'again',story?(S.lv===23?T('返回星图','Star chart'):T('下一关 →','Next level →')):T('再来一局','Again'),'primary wide'))+
  (story?button('again',T('再试一次','Retry'),'wide'):button('records',T('本地排行','Scores'),'wide'))+
- button('share',T('分享成绩','Share result'),'wide')+'</div>')
+ button('share',T('分享成绩','Share result'),'wide')+'</div>');
+ if(S.mode==='daily')modal.querySelector('.result').insertAdjacentHTML('afterbegin',button('online',icon('cup')+T('提交成绩 · 每日星榜','Submit · Daily board'),'primary wide'))
 }
 function chart(){
  const medals=Object.keys(data.best).length;
  dialog(T('星图漫游','Star chart'),'<div class="row"><small>'+T('自由选关 · ★ 最优解','Pick any · ★ Optimal')+'</small><b class="gold">'+medals+' / 24</b></div><div class="levels">'+levels.map((l,i)=>button('level'+i,id2(i+1),(!S.custom&&i===S.lv?'here ':'')+(data.best[i]?'done ':'')+(data.best[i]===l.path.length?'perfect':''),title(T(stories[i][0],stories[i][1])))).join('')+'</div><p>'+chapters.map((c,i)=>'<small>'+id2(i*6+1)+' – '+id2(i*6+6)+'</small>　'+T(...c)).join('<br>')+'</p><small>'+T('选新关会替换当前谜题进度，通关记录保留。','Changing levels replaces this puzzle. Medals are kept.')+'</small>'+button('lab',T('✦　自由造星','✦　Puzzle lab'),'wide primary'))
 }
 function help(){
- dialog(T('怎么玩','How to play'),'<p>'+T('用方向键、WASD 或滑动棋盘改变重力。所有方块一起滑到底。同一块上的格子会一起走。','Use arrows, WASD or swipe. Gravity moves every piece to the edge. Connected cells in a piece travel together.')+'</p><p>'+T('任意颜色填满整行或整列就会消除。消掉带星星的格子即可收星。灰岩固定，不能参与消除。','Fill a row or column with any colors to clear it and collect its stars. Grey rocks block lines.')+'</p><p>'+T('星图不补块，不限步。每日和无尽每步从反方向补一块，按 R 可旋转下一块。按 Z 撤销，H 看提示。','Journey has no spawns or move limit. Daily and Endless add a piece from the opposite edge. R rotates it. Z undoes, H gives a hint.')+'</p><p>'+T('每天按 UTC 换题。每日入口被挡会移走最早的方块，每块扣 80 分。无尽入口被挡即结束。','Daily resets at UTC midnight. Blocked entries remove old pieces for 80 points each. In Endless a blocked entry ends the run.')+'</p>'+button('close',T('知道了','Got it'),'primary wide'))
+ dialog(T('怎么玩','How to play'),'<p>'+T('用方向键、WASD 或滑动棋盘改变重力。所有方块一起滑到底。同一块上的格子会一起走。','Use arrows, WASD or swipe. Gravity moves every piece to the edge. Connected cells in a piece travel together.')+'</p><p>'+T('任意颜色填满整行或整列就会消除。消掉带星星的格子即可收星。灰岩固定，不能参与消除。','Fill a row or column with any colors to clear it and collect its stars. Grey rocks block lines.')+'</p><p>'+T('星图不补块，不限步。每日和无尽每步从反方向补一块，按 R 可旋转下一块。按 Z 撤销，H 看提示。','Journey has no spawns or move limit. Daily and Endless add a piece from the opposite edge. R rotates it. Z undoes, H gives a hint.')+'</p><p>'+T('每天按 UTC 换题。每日入口被挡会移走最早的方块，每块扣 80 分。无尽入口被挡即结束。','Daily resets at UTC midnight. Blocked entries remove old pieces for 80 points each. In Endless a blocked entry ends the run.')+'</p>'+'<p class="small">'+T('在线版按每日随机浏览器标识统计有效开玩。每日挑战完赛时发送操作序列验分，只有主动提交才公开昵称和成绩。','The online game counts starts with a random daily browser key. Daily finishes send moves for verification. Only submitted nicknames and scores are public.')+'</p>'+button('close',T('知道了','Got it'),'primary wide'))
 }
 function settings(){
  const on=b=>b?T('开','On'):T('关','Off');
@@ -804,7 +951,7 @@ function settings(){
  button('soundSet',T('总声音　','Audio　')+on(data.sound),'wide')+
  button('musicSet',T('背景音乐　','Music　')+on(data.music),'wide')+
  button('reduce',T('减少动效　','Reduce motion　')+on(data.reduce),'wide')+
- button('records',T('排行榜','Scores'),'wide')+
+ button('online',T('每日星榜','Daily board'),'wide')+button('records',T('本地排行','Local scores'),'wide')+
  '<p class="small">'+T('已完成 '+data.total+' 局。进度保存在当前浏览器。','Completed '+data.total+' runs. Progress stays in this browser.')+'</p>')
 }
 function scores(){
@@ -820,6 +967,7 @@ function share(){
 }
 function action(k){
  if(busy)return;
+ if(k==='online'){onlineBoard();return}
  if(k==='close'){modal.close();return}
  if(k==='today'){modal.close();mount(fresh('daily'));return}
  if(k==='random'){$('code').value=newCode();return}
@@ -870,7 +1018,12 @@ function offerToday(){
   button('today',T('开始今日挑战','Start today’s puzzle'),'primary wide')+
   button(S.done?'result':'close',S.done?T('查看上次成绩','Previous result'):T('继续上一局','Continue previous run'),'wide'))
 }
-load();logo();panorama();mount(data.slots[data.mode]??fresh(data.mode));offerToday();
+load();logo();panorama();
+const landing=location.hash==='#daily'?'daily':data.mode;
+mount(data.slots[landing]??fresh(landing));offerToday();
+if(location.hash==='#board')onlineBoard();
+// A direct link is a one-time destination. Reload resumes the active game.
+if(liveGame&&['#daily','#board'].includes(location.hash))history.replaceState(null,'',location.pathname+location.search);
 // Keep the original optional browser integration. Existing runs resume instead of being overwritten.
 if(navigator.modelContext?.registerTool){
  try{
