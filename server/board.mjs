@@ -1,5 +1,21 @@
 import {verify} from './replay.mjs';
 const order="score DESC, lines DESC, submitted ASC, id ASC";
+const firstDay='2026-12-18';
+function minusDays(day,count){
+ return new Date(Date.parse(day)-count*86400000).toISOString().slice(0,10)
+}
+function historyRows(day,span,results){
+ const byDate=new Map(results.map(row=>[row.day,row]));
+ return Array.from({length:span},(_,i)=>{
+  const date=minusDays(day,span-1-i);
+  if(date<firstDay)return {day:date,players:null,finished:null,returning:null,unknown:null,confirmed:null};
+  // Only a successful grouped query with no row on a tracked day means zero.
+  const r=byDate.get(date);
+  if(!r)return {day:date,players:0,finished:0,returning:0,unknown:0,confirmed:0};
+  const {players,finished,confirmed,unknown}=r;
+  return {day:date,players,finished,confirmed,unknown,returning:unknown===0?confirmed:null}
+ })
+}
 const validDay=x=>typeof x==='string'&&/^\d{4}-\d\d-\d\d$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
 async function digest(text){
  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
@@ -19,11 +35,20 @@ export async function board(request,db){
    const day=u.searchParams.get('day')??today;
    const d=u.searchParams.get('dif');
    if(!validDay(day)||day>today||!['0','1','2'].includes(d))return fail('date');
-   const [counts,top]=await db.batch([
+   const span=u.searchParams.get('trend');
+   if(span!==null&&(!['7','30'].includes(span)||day<'2000-01-01'))return fail('range');
+   const queries=[
     db.prepare('SELECT count(*) AS players,count(CASE WHEN daily=1 THEN 1 END) AS daily,count(CASE WHEN finished=1 THEN 1 END) AS finished FROM visits WHERE day=?').bind(day),
     db.prepare('SELECT nickname,score,lines FROM scores WHERE day=? AND difficulty=? ORDER BY '+order+' LIMIT 50').bind(day,+d)
-   ]);
-   return respond({day,dif:+d,...counts.results[0],top:top.results});
+   ];
+   if(span)queries.push(db.prepare(`SELECT day,count(*) AS players,sum(finished) AS finished,
+     count(CASE WHEN return_visit=1 THEN 1 END) AS confirmed,
+     count(CASE WHEN return_visit IS NULL THEN 1 END) AS unknown
+     FROM visits WHERE day BETWEEN ? AND ? GROUP BY day ORDER BY day`).bind(minusDays(day,+span-1),day));
+   const [counts,top,trend]=await db.batch(queries);
+   const result={day,dif:+d,...counts.results[0],top:top.results};
+   if(span)Object.assign(result,{today,firstDay,trend:historyRows(day,+span,trend.results)});
+   return respond(result);
   }
   if(request.method!=='POST'||!origin)return fail('method',405);
   if(!request.headers.get('Content-Type')?.startsWith('application/json'))return fail('format',415);
@@ -39,6 +64,8 @@ export async function board(request,db){
   if(!p||p.day!==today)return fail('date',409);
   if(typeof p.tag!=='string'||!/^[a-f0-9]{64}$/.test(p.tag))return fail('identity');
   if(!['play','daily','finish','submit','verify'].includes(p.event))return fail('event');
+  if('returning' in p&&typeof p.returning!=='boolean')return fail('returning');
+  const returning='returning' in p?Number(p.returning):null;
   const actor=await digest(p.day+':'+p.tag);
   const finished=['finish','submit','verify'].includes(p.event);
   if(finished){
@@ -47,7 +74,12 @@ export async function board(request,db){
    if(p.score!==v.score||p.lines!==v.lines)return fail('score',422);
    if(p.event==='verify')return respond({verified:true,...v});
   }
-  const visit=db.prepare('INSERT INTO visits(day,actor,daily,finished) VALUES(?,?,?,?) ON CONFLICT(day,actor) DO UPDATE SET daily=max(visits.daily,excluded.daily), finished=max(visits.finished,excluded.finished) WHERE visits.daily<excluded.daily OR visits.finished<excluded.finished').bind(today,actor,p.event==='play'?0:1,finished?1:0);
+  const visit=db.prepare(`INSERT INTO visits(day,actor,daily,finished,return_visit) VALUES(?,?,?,?,?)
+    ON CONFLICT(day,actor) DO UPDATE SET daily=max(visits.daily,excluded.daily),
+    finished=max(visits.finished,excluded.finished),return_visit=coalesce(visits.return_visit,excluded.return_visit)
+    WHERE visits.daily<excluded.daily OR visits.finished<excluded.finished
+       OR (visits.return_visit IS NULL AND excluded.return_visit IS NOT NULL)`)
+    .bind(today,actor,p.event==='play'?0:1,finished?1:0,returning);
   if(p.event!=='submit'){
    await visit.run();
    return respond({ok:true});
